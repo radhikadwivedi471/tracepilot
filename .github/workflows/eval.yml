@@ -1,0 +1,117 @@
+# TracePilot Evaluation Benchmark
+#
+# Free live benchmark (manual workflow_dispatch):
+# 1. Add repository secrets under Settings > Secrets and variables > Actions:
+#      LLM_API_KEY  = <your API key>
+#      LLM_BASE_URL = https://api.groq.com/openai/v1
+#      LLM_MODEL    = openai/gpt-oss-120b
+#    These match Groq's free-tier OpenAI-compatible endpoint; any compatible
+#    provider works by changing LLM_BASE_URL and LLM_MODEL.
+# 2. Open Actions > Eval Benchmark > Run workflow, choose mode=live, leave
+#    limit blank for all 30 cases, and enable sandbox only if needed.
+# 3. The run appends its Markdown result table to the job summary and uploads
+#    eval/results/live-summary.md next to eval/results/live.json.
+
+name: Eval Benchmark
+
+on:
+  pull_request:
+    paths:
+      - "eval/**"
+      - "app/**"
+      - "runbooks/**"
+      - "pyproject.toml"
+      - ".github/workflows/eval.yml"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "smoke = offline parser/BM25 check; live = real LLM pipeline"
+        required: true
+        type: choice
+        options:
+          - smoke
+          - live
+        default: smoke
+      limit:
+        description: "Optional number of cases to run (blank = all 30)"
+        required: false
+        default: ""
+      sandbox:
+        description: "Use Docker sandbox verification (live mode only; builds the image)"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eval-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Build sandbox image
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'live' && inputs.sandbox == true
+        run: docker build -t tracepilot:latest .
+
+      - name: Run smoke benchmark
+        if: github.event_name != 'workflow_dispatch' || inputs.mode == 'smoke'
+        env:
+          LIMIT: ${{ inputs.limit }}
+        run: |
+          set -euo pipefail
+          args=(--mode smoke --output eval/results/smoke.json)
+          if [ -n "${LIMIT:-}" ]; then
+            args+=(--limit "$LIMIT")
+          fi
+          python eval/run_benchmark.py "${args[@]}"
+
+      - name: Run live benchmark
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'live'
+        env:
+          LIMIT: ${{ inputs.limit }}
+          SANDBOX: ${{ inputs.sandbox }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          TRACEPILOT_LLM_BASE_URL: ${{ secrets.LLM_BASE_URL || vars.LLM_BASE_URL || 'https://api.groq.com/openai/v1' }}
+          TRACEPILOT_LLM_MODEL: ${{ secrets.LLM_MODEL || vars.LLM_MODEL || 'openai/gpt-oss-120b' }}
+        run: |
+          set -euo pipefail
+          args=(--mode live --output eval/results/live.json --markdown-summary eval/results/live-summary.md)
+          if [ -n "${LIMIT:-}" ]; then
+            args+=(--limit "$LIMIT")
+          fi
+          if [ "${SANDBOX:-false}" = "true" ]; then
+            args+=(--sandbox)
+          fi
+          python eval/run_benchmark.py "${args[@]}"
+          cat eval/results/live-summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload benchmark results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results-${{ github.run_id }}
+          path: |
+            eval/results/smoke.json
+            eval/results/live.json
+            eval/results/live-summary.md
+          if-no-files-found: ignore

@@ -1,0 +1,32 @@
+services:
+  tracepilot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: tracepilot:latest
+    ports:
+      - "${TRACEPILOT_HOST_PORT:-8000}:8000"
+    environment:
+      TRACEPILOT_HOST: "0.0.0.0"
+      TRACEPILOT_PORT: "8000"
+      TRACEPILOT_APP_ENV: "production"
+      TRACEPILOT_LLM_API_KEY: "${LLM_API_KEY:-}"
+      TRACEPILOT_LLM_BASE_URL: "${LLM_BASE_URL:-}"
+      TRACEPILOT_LLM_MODEL: "${LLM_MODEL:-gpt-4o-mini}"
+      TRACEPILOT_GITHUB_TOKEN: "${GITHUB_TOKEN:-}"
+      TRACEPILOT_API_AUTH_TOKEN: "${TRACEPILOT_API_AUTH_TOKEN:-}"
+      TRACEPILOT_ALLOWED_REPO_ROOTS: "/repos"
+      TRACEPILOT_CLONED_REPOS_DIR: "/app/data/cloned_repos"
+      TRACEPILOT_GITHUB_CLONE_TIMEOUT_SECONDS: "${TRACEPILOT_GITHUB_CLONE_TIMEOUT_SECONDS:-120}"
+      TRACEPILOT_TEST_COMMAND_TIMEOUT_SECONDS: "${TRACEPILOT_TEST_COMMAND_TIMEOUT_SECONDS:-120}"
+      TRACEPILOT_CHROMA_DIR: "/app/data/chroma"
+      TRACEPILOT_RUNBOOKS_DIR: "/app/runbooks"
+      TRACEPILOT_SANDBOX_ENABLED: "${TRACEPILOT_SANDBOX_ENABLED:-false}"
+      TRACEPILOT_SANDBOX_IMAGE: "${TRACEPILOT_SANDBOX_IMAGE:-tracepilot:latest}"
+    volumes:
+      - tracepilot_data:/app/data
+      - "${TRACEPILOT_REPO_PATH:-.}:/repos:ro"
+    restart: unless-stopped
+
+volumes:
+  tracepilot_data:

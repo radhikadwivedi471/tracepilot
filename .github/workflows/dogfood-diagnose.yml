@@ -1,0 +1,109 @@
+name: Dogfood Diagnose
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Failed workflow run ID whose logs should be diagnosed"
+        required: true
+        type: string
+      pr_number:
+        description: "Optional pull request number to post the diagnosis to"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: write
+
+jobs:
+  diagnose:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'failure' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+      TRACEPILOT_LLM_BASE_URL: ${{ vars.LLM_BASE_URL }}
+      TRACEPILOT_LLM_MODEL: ${{ vars.LLM_MODEL || 'gpt-4o-mini' }}
+      TRACEPILOT_ALLOWED_REPO_ROOTS: ${{ github.workspace }}
+    steps:
+      - name: Check out trusted default branch
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install TracePilot
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Collect failed workflow log
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_RUN_ID: ${{ github.event.workflow_run.id }}
+          INPUT_RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          run_id="${WORKFLOW_RUN_ID:-${INPUT_RUN_ID}}"
+          if [ -z "$run_id" ]; then
+            echo "No failed workflow run ID was provided." >&2
+            exit 1
+          fi
+          mkdir -p .tracepilot
+          if ! gh run view "$run_id" --repo "$GITHUB_REPOSITORY" --log-failed > .tracepilot/failure.log; then
+            gh run view "$run_id" --repo "$GITHUB_REPOSITORY" --log > .tracepilot/failure.log
+          fi
+          if [ ! -s .tracepilot/failure.log ]; then
+            echo "No log content was available for workflow run $run_id." >&2
+            exit 1
+          fi
+          wc -c .tracepilot/failure.log
+
+      - name: Diagnose failure with TracePilot
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          INPUT_PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          set -euo pipefail
+          args=(.tracepilot/failure.log --repo . --json)
+          if [ -n "${INPUT_PR_NUMBER:-}" ]; then
+            args+=(--repository "$GITHUB_REPOSITORY" --pr-number "$INPUT_PR_NUMBER" --post-comment)
+          fi
+          tracepilot diagnose "${args[@]}" > .tracepilot/diagnosis.json
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          payload = json.loads(Path(".tracepilot/diagnosis.json").read_text(encoding="utf-8"))
+          summary = payload.get("report_markdown") or payload.get("summary") or (
+              "TracePilot completed without a report."
+          )
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
+              handle.write(summary.rstrip() + "\n")
+              comment_url = payload.get("comment_url")
+              if comment_url:
+                  handle.write(f"\nGitHub comment: {comment_url}\n")
+          PY
+
+      - name: Upload diagnosis artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dogfood-diagnosis-${{ github.run_id }}
+          path: .tracepilot/
+          if-no-files-found: ignore
