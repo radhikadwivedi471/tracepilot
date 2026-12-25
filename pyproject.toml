@@ -39,6 +39,7 @@ where = ["."]
 include = ["app*", "cli*"]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
 markers = [

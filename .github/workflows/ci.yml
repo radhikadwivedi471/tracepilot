@@ -52,7 +52,7 @@ jobs:
         run: npm run build
 
       - name: Run test suite
-        run: pytest -q
+        run: python -m pytest -q
 
       - name: Run offline smoke benchmark
         run: python eval/run_benchmark.py --mode smoke --output eval/results/smoke.json
