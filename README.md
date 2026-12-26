@@ -1,5 +1,7 @@
 # TracePilot
 
+[![CI](https://github.com/radhikadwivedi471/tracepilot/actions/workflows/ci.yml/badge.svg)](https://github.com/radhikadwivedi471/tracepilot/actions/workflows/ci.yml)
+
 TracePilot is an autonomous CI/CD and ML failure debugging agent. It parses failed logs, retrieves relevant source code and operational runbooks with hybrid RAG, asks an OpenAI-compatible LLM for structured triage and a root-cause analysis, proposes a validated patch, optionally verifies that patch in a locked-down Docker container, and can report the result to GitHub.
 
 It ships with a FastAPI service, a self-hosted web UI, a Typer CLI, six built-in runbooks, a 30-case evaluation benchmark, and GitHub Actions workflows.
@@ -50,7 +52,7 @@ Key paths:
 | `app/errors.py` | Stable error types and codes |
 | `app/ingestion/log_parser.py` | Failure-log parsing and category hints |
 | `app/ingestion/github_repos.py` | Public GitHub URL validation, `github_ref` validation, managed shallow clones |
-| `app/ingestion/repo_indexer.py` | Bounded repository scanning, line chunking, Chroma indexing |
+| `app/ingestion/repo_indexer.py` | Bounded repository scanning, AST-aware Python & line chunking, Chroma indexing |
 | `app/rag/embeddings.py`, `app/rag/retriever.py` | SentenceTransformers embeddings, BM25 and RRF hybrid retrieval |
 | `app/agent/llm.py`, `app/agent/prompts.py` | OpenAI-compatible client and structured prompts |
 | `app/agent/auto_capture.py` | Local single-line test-command execution and healthy responses |
@@ -108,7 +110,7 @@ LLM_MODEL=gpt-4o-mini
 # Groq
 LLM_API_KEY=gsk_...
 LLM_BASE_URL=https://api.groq.com/openai/v1
-LLM_MODEL=llama-3.3-70b-versatile
+LLM_MODEL=openai/gpt-oss-120b
 
 # OpenRouter
 LLM_API_KEY=sk-or-...
